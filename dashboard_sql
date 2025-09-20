@@ -1,0 +1,91 @@
+-- Create Employees table
+CREATE TABLE employees (
+    employee_id SERIAL PRIMARY KEY,
+    employee_name VARCHAR(100) NOT NULL,
+    is_manager BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- Create Goals table
+CREATE TABLE goals (
+    goal_id SERIAL PRIMARY KEY,
+    employee_id INT REFERENCES employees(employee_id) ON DELETE CASCADE,
+    manager_id INT REFERENCES employees(employee_id) ON DELETE SET NULL,
+    description TEXT NOT NULL,
+    due_date DATE NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft', 'In Progress', 'Completed', 'Cancelled')),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Create Tasks table
+CREATE TABLE tasks (
+    task_id SERIAL PRIMARY KEY,
+    goal_id INT REFERENCES goals(goal_id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft', 'In Progress', 'Completed', 'Cancelled')),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Create Feedback table
+CREATE TABLE feedback (
+    feedback_id SERIAL PRIMARY KEY,
+    goal_id INT REFERENCES goals(goal_id) ON DELETE CASCADE,
+    manager_id INT REFERENCES employees(employee_id) ON DELETE SET NULL,
+    text TEXT NOT NULL,
+    provided_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+---
+-- Insert Manager
+INSERT INTO employees (employee_name, is_manager) VALUES
+('Alice Johnson', TRUE);
+
+-- Insert Employees
+INSERT INTO employees (employee_name) VALUES
+('Bob Williams'),
+('Charlie Brown'),
+('Diana Prince'),
+('Eve Adams');
+
+-- Fetch IDs for easy reference
+DO $$
+DECLARE
+    manager_id INT;
+    bob_id INT;
+    charlie_id INT;
+    diana_id INT;
+    eve_id INT;
+    goal1_id INT;
+    goal2_id INT;
+    goal3_id INT;
+    goal4_id INT;
+BEGIN
+    SELECT employee_id INTO manager_id FROM employees WHERE employee_name = 'Alice Johnson';
+    SELECT employee_id INTO bob_id FROM employees WHERE employee_name = 'Bob Williams';
+    SELECT employee_id INTO charlie_id FROM employees WHERE employee_name = 'Charlie Brown';
+    SELECT employee_id INTO diana_id FROM employees WHERE employee_name = 'Diana Prince';
+    SELECT employee_id INTO eve_id FROM employees WHERE employee_name = 'Eve Adams';
+
+    -- Insert Goals
+    INSERT INTO goals (employee_id, manager_id, description, due_date, status) VALUES
+    (bob_id, manager_id, 'Complete Q3 sales report', '2025-10-15', 'In Progress') RETURNING goal_id INTO goal1_id,
+    (charlie_id, manager_id, 'Develop new feature for project X', '2025-11-01', 'Draft') RETURNING goal_id INTO goal2_id,
+    (diana_id, manager_id, 'Attend professional development course', '2025-09-30', 'Completed') RETURNING goal_id INTO goal3_id,
+    (bob_id, manager_id, 'Streamline client onboarding process', '2025-12-05', 'In Progress') RETURNING goal_id INTO goal4_id,
+    (eve_id, manager_id, 'Finalize budget for Q4', '2025-10-20', 'In Progress');
+
+    -- Insert Tasks
+    INSERT INTO tasks (goal_id, description, status) VALUES
+    (goal1_id, 'Gather data from sales team', 'In Progress'),
+    (goal1_id, 'Analyze Q3 figures', 'Draft'),
+    (goal2_id, 'Code the frontend UI', 'In Progress'),
+    (goal3_id, 'Research course options', 'Completed'),
+    (goal4_id, 'Map out current process flow', 'Completed'),
+    (goal4_id, 'Identify bottlenecks', 'In Progress');
+
+    -- Insert Feedback
+    INSERT INTO feedback (goal_id, manager_id, text) VALUES
+    (goal1_id, manager_id, 'Great progress so far, keep it up!'),
+    (goal3_id, manager_id, 'Excellent work completing this goal ahead of schedule.'),
+    (goal4_id, manager_id, 'This is a crucial project. Let me know if you need any resources.');
+
+END $$;
