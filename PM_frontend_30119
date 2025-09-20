@@ -1,0 +1,195 @@
+import streamlit as st
+import pandas as pd
+from datetime import date
+from performance_management_backend import PerformanceManagementSystem
+
+# Database configuration
+db_config = {
+    "dbname": "pms",
+    "user": "postgres",
+    "password": "cxf342",
+    "host": "localhost",
+    "port": "5432"
+}
+
+# Initialize the backend system
+backend = PerformanceManagementSystem(db_config)
+
+# Page configuration
+st.set_page_config(page_title="Performance Management System", layout="wide")
+
+# Session state for user authentication
+if 'logged_in' not in st.session_state:
+    st.session_state.logged_in = False
+if 'is_manager' not in st.session_state:
+    st.session_state.is_manager = False
+if 'employee_id' not in st.session_state:
+    st.session_state.employee_id = None
+
+# --- User Authentication ---
+def login_form():
+    st.title("Login to PMS")
+    employee_name = st.text_input("Enter your name:")
+    if st.button("Login"):
+        with backend.conn.cursor() as cur:
+            cur.execute("SELECT employee_id, is_manager FROM employees WHERE employee_name = %s;", (employee_name,))
+            user_data = cur.fetchone()
+            if user_data:
+                st.session_state.logged_in = True
+                st.session_state.employee_id = user_data[0]
+                st.session_state.is_manager = user_data[1]
+                st.success(f"Welcome, {employee_name}!")
+                st.experimental_rerun()
+            else:
+                st.error("User not found. Please try again.")
+
+def logout():
+    st.session_state.logged_in = False
+    st.session_state.is_manager = False
+    st.session_state.employee_id = None
+    st.experimental_rerun()
+
+# --- Main App ---
+def main_app():
+    st.sidebar.title("Navigation")
+    if st.sidebar.button("Logout"):
+        logout()
+
+    if st.session_state.is_manager:
+        st.title("Manager Dashboard")
+        view_mode = st.sidebar.radio("View Mode", ["My Team's Goals", "Create a Goal", "Business Insights"])
+        
+        if view_mode == "My Team's Goals":
+            display_manager_goals()
+        elif view_mode == "Create a Goal":
+            create_goal_form()
+        elif view_mode == "Business Insights":
+            display_business_insights()
+    else:
+        st.title("Employee Dashboard")
+        display_employee_goals()
+
+def display_manager_goals():
+    st.header("Team's Goals & Progress")
+    goals = backend.get_goals()
+    if goals:
+        df_goals = pd.DataFrame(goals, columns=["Goal ID", "Description", "Due Date", "Status", "Employee Name"])
+        st.dataframe(df_goals, use_container_width=True)
+        
+        goal_id_selection = st.selectbox("Select a Goal ID to manage:", df_goals['Goal ID'])
+        if goal_id_selection:
+            display_goal_details(goal_id_selection)
+    else:
+        st.info("No goals have been set yet.")
+
+def create_goal_form():
+    st.header("Create a New Goal")
+    employees = backend.get_goals() # Re-using get_goals to get employee info
+    if not employees:
+        st.warning("No employees found to assign goals to.")
+        return
+
+    employee_options = {emp[4]: emp[0] for emp in employees}
+    selected_employee = st.selectbox("Select Employee:", list(employee_options.keys()))
+    
+    goal_description = st.text_area("Goal Description:")
+    due_date = st.date_input("Due Date:", date.today())
+    
+    if st.button("Set Goal"):
+        employee_id = employee_options[selected_employee]
+        if backend.create_goal(employee_id, st.session_state.employee_id, goal_description, due_date):
+            st.success("Goal set successfully!")
+            st.experimental_rerun()
+        else:
+            st.error("Failed to set goal.")
+
+def display_employee_goals():
+    st.header("My Goals & Progress")
+    goals = backend.get_goals(st.session_state.employee_id)
+    if goals:
+        df_goals = pd.DataFrame(goals, columns=["Goal ID", "Description", "Due Date", "Status"])
+        st.dataframe(df_goals, use_container_width=True)
+
+        goal_id_selection = st.selectbox("Select a Goal to log tasks:", df_goals['Goal ID'])
+        if goal_id_selection:
+            display_goal_details(goal_id_selection, is_employee=True)
+    else:
+        st.info("No goals assigned to you yet.")
+
+def display_goal_details(goal_id, is_employee=False):
+    st.subheader(f"Details for Goal ID: {goal_id}")
+    
+    # Tasks Section
+    st.markdown("---")
+    st.subheader("Tasks")
+    tasks = backend.get_tasks_for_goal(goal_id)
+    if tasks:
+        df_tasks = pd.DataFrame(tasks, columns=["Task ID", "Description", "Status"])
+        st.dataframe(df_tasks, use_container_width=True)
+    else:
+        st.info("No tasks logged for this goal yet.")
+    
+    with st.expander("Log a New Task"):
+        new_task_desc = st.text_area("Task Description:")
+        if st.button("Log Task", key=f"log_task_{goal_id}"):
+            if backend.create_task(goal_id, new_task_desc):
+                st.success("Task logged successfully!")
+                st.experimental_rerun()
+            else:
+                st.error("Failed to log task.")
+    
+    # Feedback Section
+    st.markdown("---")
+    st.subheader("Feedback")
+    feedback = backend.get_feedback_for_goal(goal_id)
+    if feedback:
+        df_feedback = pd.DataFrame(feedback, columns=["Feedback", "Date"])
+        st.dataframe(df_feedback, use_container_width=True)
+    else:
+        st.info("No feedback provided for this goal yet.")
+        
+    if st.session_state.is_manager:
+        with st.expander("Provide Feedback"):
+            feedback_text = st.text_area("Your Feedback:")
+            if st.button("Submit Feedback", key=f"submit_feedback_{goal_id}"):
+                if backend.create_feedback(goal_id, st.session_state.employee_id, feedback_text):
+                    st.success("Feedback submitted!")
+                    st.experimental_rerun()
+                else:
+                    st.error("Failed to submit feedback.")
+
+        with st.expander("Update Goal Status"):
+            new_status = st.selectbox("New Status:", ['Draft', 'In Progress', 'Completed', 'Cancelled'], key=f"status_update_{goal_id}")
+            if st.button("Update Status", key=f"update_status_{goal_id}"):
+                if backend.update_goal_status(goal_id, new_status):
+                    st.success("Goal status updated!")
+                    st.experimental_rerun()
+                else:
+                    st.error("Failed to update status.")
+
+def display_business_insights():
+    st.header("Business Insights")
+    insights = backend.get_business_insights()
+    if insights:
+        st.subheader("Overall Goal Statistics")
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Total Goals", insights['total_goals'])
+        with col2:
+            st.metric("Avg Goals per Employee", insights['avg_goals_per_employee'])
+        with col3:
+            st.metric("Min/Max Goals per Employee", f"{insights['min_goals_per_employee']}/{insights['max_goals_per_employee']}")
+        
+        st.subheader("Goals by Status")
+        status_df = pd.DataFrame(list(insights['goals_by_status'].items()), columns=["Status", "Count"])
+        st.bar_chart(status_df.set_index("Status"))
+        
+        st.info("These insights provide a quick overview of team performance and goal management.")
+    else:
+        st.error("Could not retrieve business insights.")
+
+# Run the app
+if not st.session_state.logged_in:
+    login_form()
+else:
+    main_app()
