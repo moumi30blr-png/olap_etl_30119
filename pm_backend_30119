@@ -1,0 +1,234 @@
+import psycopg2
+from datetime import datetime
+
+class PerformanceManagementSystem:
+    def __init__(self, db_config):
+        self.conn = None
+        self.db_config = db_config
+        self._connect()
+        self._setup_database()
+
+    def _connect(self):
+        try:
+            self.conn = psycopg2.connect(**self.db_config)
+            print("Database connection successful.")
+        except psycopg2.Error as e:
+            print(f"Error connecting to database: {e}")
+            self.conn = None
+
+    def _setup_database(self):
+        if not self.conn:
+            return
+
+        with self.conn.cursor() as cur:
+            # Drop tables to ensure a clean start for the example
+            # In a production environment, you might not do this.
+            cur.execute("""
+                DROP TABLE IF EXISTS feedback CASCADE;
+                DROP TABLE IF EXISTS tasks CASCADE;
+                DROP TABLE IF EXISTS goals CASCADE;
+                DROP TABLE IF EXISTS employees CASCADE;
+            """)
+
+            # Create Employees table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS employees (
+                    employee_id SERIAL PRIMARY KEY,
+                    employee_name VARCHAR(100) NOT NULL,
+                    is_manager BOOLEAN NOT NULL DEFAULT FALSE
+                );
+            """)
+
+            # Create Goals table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS goals (
+                    goal_id SERIAL PRIMARY KEY,
+                    employee_id INT REFERENCES employees(employee_id) ON DELETE CASCADE,
+                    manager_id INT REFERENCES employees(employee_id) ON DELETE SET NULL,
+                    description TEXT NOT NULL,
+                    due_date DATE NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft', 'In Progress', 'Completed', 'Cancelled')),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+
+            # Create Tasks table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    task_id SERIAL PRIMARY KEY,
+                    goal_id INT REFERENCES goals(goal_id) ON DELETE CASCADE,
+                    description TEXT NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft', 'In Progress', 'Completed', 'Cancelled')),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+
+            # Create Feedback table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS feedback (
+                    feedback_id SERIAL PRIMARY KEY,
+                    goal_id INT REFERENCES goals(goal_id) ON DELETE CASCADE,
+                    manager_id INT REFERENCES employees(employee_id) ON DELETE SET NULL,
+                    text TEXT NOT NULL,
+                    provided_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            self.conn.commit()
+            self._populate_dummy_data()
+
+    def _populate_dummy_data(self):
+        if not self.conn:
+            return
+        
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM employees;")
+            if cur.fetchone()[0] > 0:
+                print("Dummy data already exists.")
+                return
+
+            print("Populating dummy data...")
+            # Insert Employees and Managers
+            cur.execute("INSERT INTO employees (employee_name, is_manager) VALUES ('Alice Johnson', TRUE), ('Bob Williams', FALSE), ('Charlie Brown', FALSE), ('Diana Prince', FALSE);")
+            self.conn.commit()
+
+            # Retrieve manager and employee IDs
+            cur.execute("SELECT employee_id FROM employees WHERE is_manager = TRUE;")
+            manager_id = cur.fetchone()[0]
+            cur.execute("SELECT employee_id FROM employees WHERE employee_name = 'Bob Williams';")
+            bob_id = cur.fetchone()[0]
+            cur.execute("SELECT employee_id FROM employees WHERE employee_name = 'Charlie Brown';")
+            charlie_id = cur.fetchone()[0]
+            cur.execute("SELECT employee_id FROM employees WHERE employee_name = 'Diana Prince';")
+            diana_id = cur.fetchone()[0]
+
+            # Insert Goals
+            cur.execute("""
+                INSERT INTO goals (employee_id, manager_id, description, due_date, status) VALUES
+                (%s, %s, 'Complete Q3 sales report', '2025-10-15', 'In Progress'),
+                (%s, %s, 'Develop new feature for project X', '2025-11-01', 'Draft'),
+                (%s, %s, 'Attend professional development course', '2025-09-30', 'Completed');
+            """, (bob_id, manager_id, charlie_id, manager_id, diana_id, manager_id))
+            self.conn.commit()
+
+            # Retrieve goal IDs
+            cur.execute("SELECT goal_id FROM goals WHERE description = 'Complete Q3 sales report';")
+            goal1_id = cur.fetchone()[0]
+            cur.execute("SELECT goal_id FROM goals WHERE description = 'Develop new feature for project X';")
+            goal2_id = cur.fetchone()[0]
+            cur.execute("SELECT goal_id FROM goals WHERE description = 'Attend professional development course';")
+            goal3_id = cur.fetchone()[0]
+
+            # Insert Tasks
+            cur.execute("""
+                INSERT INTO tasks (goal_id, description, status) VALUES
+                (%s, 'Gather data from sales team', 'In Progress'),
+                (%s, 'Analyze Q3 figures', 'Draft'),
+                (%s, 'Code the frontend UI', 'In Progress'),
+                (%s, 'Research course options', 'Completed');
+            """, (goal1_id, goal1_id, goal2_id, goal3_id))
+            self.conn.commit()
+
+            # Insert Feedback
+            cur.execute("""
+                INSERT INTO feedback (goal_id, manager_id, text) VALUES
+                (%s, %s, 'Great progress so far, keep it up!'),
+                (%s, %s, 'Excellent work completing this goal ahead of schedule.');
+            """, (goal1_id, manager_id, goal3_id, manager_id))
+            self.conn.commit()
+            print("Dummy data populated successfully.")
+
+    # CRUD Operations for Goals
+    def create_goal(self, employee_id, manager_id, description, due_date, status='Draft'):
+        if not self.conn: return False
+        with self.conn.cursor() as cur:
+            cur.execute("INSERT INTO goals (employee_id, manager_id, description, due_date, status) VALUES (%s, %s, %s, %s, %s);", (employee_id, manager_id, description, due_date, status))
+            self.conn.commit()
+            return True
+
+    def get_goals(self, employee_id=None):
+        if not self.conn: return []
+        with self.conn.cursor() as cur:
+            if employee_id:
+                cur.execute("SELECT goal_id, description, due_date, status FROM goals WHERE employee_id = %s;", (employee_id,))
+            else:
+                cur.execute("SELECT g.goal_id, g.description, g.due_date, g.status, e.employee_name FROM goals g JOIN employees e ON g.employee_id = e.employee_id;")
+            return cur.fetchall()
+
+    def update_goal_status(self, goal_id, new_status):
+        if not self.conn: return False
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE goals SET status = %s WHERE goal_id = %s;", (new_status, goal_id))
+            self.conn.commit()
+            return True
+            
+    def delete_goal(self, goal_id):
+        if not self.conn: return False
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM goals WHERE goal_id = %s;", (goal_id,))
+            self.conn.commit()
+            return True
+
+    # CRUD Operations for Tasks
+    def create_task(self, goal_id, description, status='Draft'):
+        if not self.conn: return False
+        with self.conn.cursor() as cur:
+            cur.execute("INSERT INTO tasks (goal_id, description, status) VALUES (%s, %s, %s);", (goal_id, description, status))
+            self.conn.commit()
+            return True
+
+    def get_tasks_for_goal(self, goal_id):
+        if not self.conn: return []
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT task_id, description, status FROM tasks WHERE goal_id = %s;", (goal_id,))
+            return cur.fetchall()
+            
+    def update_task_status(self, task_id, new_status):
+        if not self.conn: return False
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE tasks SET status = %s WHERE task_id = %s;", (new_status, task_id))
+            self.conn.commit()
+            return True
+
+    # CRUD Operations for Feedback
+    def create_feedback(self, goal_id, manager_id, text):
+        if not self.conn: return False
+        with self.conn.cursor() as cur:
+            cur.execute("INSERT INTO feedback (goal_id, manager_id, text) VALUES (%s, %s, %s);", (goal_id, manager_id, text))
+            self.conn.commit()
+            return True
+
+    def get_feedback_for_goal(self, goal_id):
+        if not self.conn: return []
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT text, provided_at FROM feedback WHERE goal_id = %s ORDER BY provided_at DESC;", (goal_id,))
+            return cur.fetchall()
+
+    # Business Insights
+    def get_business_insights(self):
+        if not self.conn: return {}
+        with self.conn.cursor() as cur:
+            insights = {}
+            # COUNT of all goals
+            cur.execute("SELECT COUNT(*) FROM goals;")
+            insights['total_goals'] = cur.fetchone()[0]
+
+            # COUNT of goals by status
+            cur.execute("SELECT status, COUNT(*) FROM goals GROUP BY status;")
+            insights['goals_by_status'] = {row[0]: row[1] for row in cur.fetchall()}
+
+            # AVG goals per employee
+            cur.execute("SELECT AVG(goal_count) FROM (SELECT COUNT(*) AS goal_count FROM goals GROUP BY employee_id) AS subquery;")
+            insights['avg_goals_per_employee'] = round(cur.fetchone()[0], 2) if cur.fetchone()[0] else 0
+
+            # MIN and MAX goals per employee
+            cur.execute("SELECT MIN(goal_count), MAX(goal_count) FROM (SELECT COUNT(*) AS goal_count FROM goals GROUP BY employee_id) AS subquery;")
+            min_max_goals = cur.fetchone()
+            insights['min_goals_per_employee'] = min_max_goals[0]
+            insights['max_goals_per_employee'] = min_max_goals[1]
+
+            return insights
+
+    def __del__(self):
+        if self.conn:
+            self.conn.close()
+            print("Database connection closed.")
